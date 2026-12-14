@@ -96,23 +96,40 @@ class _RegState extends State<Register> {
         : gender == null ? 'حدد الجنس' : checkName(n);
     if (err != null) return say(context, err);
     setState(() => busy = true);
+    var step = 'تسجيل الدخول المجهول (Authentication)';
     try {
       await boot.catchError((_) { boot = _boot(); return boot; });
       final uid = FirebaseAuth.instance.currentUser!.uid;
       final db = FirebaseDatabase.instance.ref();
       final key = db.child('usernames/${nameKey(n)}');
-      if ((await key.get()).value != uid) await key.set(uid);
+      step = 'قراءة الاسم';
+      final owner = (await key.get().timeout(const Duration(seconds: 10))).value;
+      if (owner != null && owner != uid) {
+        if (mounted) {
+          say(context, 'الاسم محجوز، اختر غيره');
+          setState(() => busy = false);
+        }
+        return;
+      }
+      step = 'حجز الاسم';
+      if (owner == null) await key.set(uid).timeout(const Duration(seconds: 10));
+      step = 'إنشاء ID';
       String id = '';
       for (var i = 0; i < 5; i++) {
         id = '${10000000 + Random.secure().nextInt(90000000)}';
         try { await db.child('ids/$id').set(uid); break; } catch (_) { if (i == 4) rethrow; }
       }
+      step = 'حفظ بيانات المستخدم';
       await db.child('users/$uid').set({'name': n, 'age': a, 'gender': gender, 'id': id});
       await prefs.setString('name', n);
       await prefs.setString('id', id);
       if (mounted) go(context, const Home());
-    } catch (_) {
-      if (mounted) say(context, 'تعذر الحفظ: الاسم محجوز أو لا يوجد اتصال');
+    } catch (e) {
+      if (mounted) {
+        showDialog(context: context, builder: (_) => AlertDialog(
+            title: Text('فشل في: $step'),
+            content: SingleChildScrollView(child: SelectableText('$e', textDirection: TextDirection.ltr))));
+      }
     }
     if (mounted) setState(() => busy = false);
   }
