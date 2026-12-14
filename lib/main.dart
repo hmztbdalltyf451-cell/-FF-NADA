@@ -18,7 +18,7 @@ late Future<void> boot;
 
 Future<void> _boot() async {
   await Firebase.initializeApp(options: firebaseOptions);
-  if (FirebaseAuth.instance.currentUser == null) await FirebaseAuth.instance.signInAnonymously();
+  await FirebaseAuth.instance.authStateChanges().first;
 }
 
 Future<void> main() async {
@@ -29,7 +29,9 @@ Future<void> main() async {
   if (w != null) wallpaper.value = base64Decode(w);
   shape.value = prefs.getInt('shape') ?? 0;
   boot = _boot();
-  boot.then((_) => Presence.start()).ignore();
+  boot.then((_) {
+    if (FirebaseAuth.instance.currentUser != null && prefs.getString('name') != null) Presence.start();
+  }).ignore();
   Sfx.init().ignore();
   runApp(MaterialApp(
     title: 'NADA FF',
@@ -86,21 +88,75 @@ class Register extends StatefulWidget {
 }
 class _RegState extends State<Register> {
   final age = TextEditingController(), name = TextEditingController();
+  final email = TextEditingController(), pass = TextEditingController(), pass2 = TextEditingController();
+  bool login = false;
   String? gender;
   bool busy = false;
+
+  String authError(String code) => switch (code) {
+    'invalid-email' => 'البريد غير صحيح',
+    'weak-password' => 'كلمة المرور ضعيفة',
+    'email-already-in-use' || 'wrong-password' || 'invalid-credential' || 'user-not-found' =>
+      login ? 'البريد أو كلمة المرور خطأ' : 'البريد مستخدم بكلمة مرور أخرى',
+    'network-request-failed' => 'لا يوجد اتصال',
+    'operation-not-allowed' => 'فعّل Email/Password في Firebase',
+    _ => 'تعذر الدخول ($code)',
+  };
+
+  Future<void> enter(String n, String id, String? img) async {
+    await prefs.setString('name', n);
+    await prefs.setString('id', id);
+    if (img != null) {
+      await prefs.setString('photo', img);
+    } else {
+      await prefs.remove('photo');
+    }
+    Presence.start();
+    if (mounted) go(context, const Home());
+  }
 
   Future<void> save() async {
     final a = int.tryParse(age.text.trim());
     final n = name.text.trim();
-    final err = (a == null || a < 10 || a > 99) ? 'اكتب عمرك بشكل صحيح'
+    final mail = email.text.trim();
+    final err = !mail.contains('@') ? 'اكتب البريد بشكل صحيح'
+        : pass.text.length < 6 ? 'كلمة المرور 6 أحرف على الأقل'
+        : login ? null
+        : pass.text != pass2.text ? 'كلمتا المرور غير متطابقتين'
+        : (a == null || a < 10 || a > 99) ? 'اكتب عمرك بشكل صحيح'
         : gender == null ? 'حدد الجنس' : checkName(n);
     if (err != null) return say(context, err);
     setState(() => busy = true);
-    var step = 'تسجيل الدخول المجهول (Authentication)';
+    var step = 'الدخول بالبريد';
     try {
       await boot.catchError((_) { boot = _boot(); return boot; });
-      final uid = FirebaseAuth.instance.currentUser!.uid;
+      final auth = FirebaseAuth.instance;
+      if (login) {
+        await auth.signInWithEmailAndPassword(email: mail, password: pass.text);
+      } else {
+        try {
+          await auth.createUserWithEmailAndPassword(email: mail, password: pass.text);
+        } on FirebaseAuthException catch (e) {
+          // حساب أُنشئ ولم يكتمل تسجيله: ندخل به ونكمل
+          if (e.code != 'email-already-in-use') rethrow;
+          await auth.signInWithEmailAndPassword(email: mail, password: pass.text);
+        }
+      }
+      final uid = auth.currentUser!.uid;
       final db = FirebaseDatabase.instance.ref();
+      step = 'قراءة الحساب';
+      final old = (await db.child('users/$uid').get().timeout(const Duration(seconds: 10))).value as Map?;
+      if (old?['name'] != null) {
+        await enter('${old!['name']}', '${old['id']}', old['photo'] as String?);
+        return;
+      }
+      if (login) {
+        if (mounted) {
+          say(context, 'أكمل بيانات حسابك');
+          setState(() { login = false; busy = false; pass2.text = pass.text; });
+        }
+        return;
+      }
       final key = db.child('usernames/${nameKey(n)}');
       step = 'قراءة الاسم';
       final owner = (await key.get().timeout(const Duration(seconds: 10))).value;
@@ -121,9 +177,9 @@ class _RegState extends State<Register> {
       }
       step = 'حفظ بيانات المستخدم';
       await db.child('users/$uid').set({'name': n, 'age': a, 'gender': gender, 'id': id});
-      await prefs.setString('name', n);
-      await prefs.setString('id', id);
-      if (mounted) go(context, const Home());
+      await enter(n, id, null);
+    } on FirebaseAuthException catch (e) {
+      if (mounted) say(context, authError(e.code));
     } catch (e) {
       if (mounted) {
         showDialog(context: context, builder: (_) => AlertDialog(
@@ -134,8 +190,8 @@ class _RegState extends State<Register> {
     if (mounted) setState(() => busy = false);
   }
 
-  Widget field(TextEditingController c, String label, TextInputType t) => TextField(
-    controller: c, keyboardType: t,
+  Widget field(TextEditingController c, String label, TextInputType t, {bool hide = false}) => TextField(
+    controller: c, keyboardType: t, obscureText: hide, autocorrect: !hide,
     decoration: InputDecoration(labelText: label, filled: true, fillColor: Colors.black54,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
   );
@@ -144,19 +200,31 @@ class _RegState extends State<Register> {
   Widget build(BuildContext context) => Scaffold(body: Backdrop(child: ListView(padding: const EdgeInsets.all(22), children: [
     Image.asset('assets/logo.png', height: 210),
     const SizedBox(height: 16),
-    field(age, 'العمر', TextInputType.number),
+    field(email, 'البريد الإلكتروني', TextInputType.emailAddress),
     const SizedBox(height: 14),
-    field(name, 'اسم المستخدم', TextInputType.text),
-    const SizedBox(height: 18),
-    Row(children: [
-      for (final g in const [('أنثى', Color(0xFFD65CFF)), ('ذكر', Color(0xFF2E9BFF)), ('مخصص', Colors.white)])
-        Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: AnimatedScale(
-          scale: gender == g.$1 ? 1.08 : .94, duration: const Duration(milliseconds: 120),
-          child: MetalButton(g.$1, glow: g.$2, charm: false, onTap: () => setState(() => gender = g.$1)),
-        ))),
-    ]),
+    field(pass, 'كلمة المرور', TextInputType.visiblePassword, hide: true),
+    const SizedBox(height: 14),
+    if (!login) ...[
+      field(pass2, 'تأكيد كلمة المرور', TextInputType.visiblePassword, hide: true),
+      const SizedBox(height: 14),
+      field(age, 'العمر', TextInputType.number),
+      const SizedBox(height: 14),
+      field(name, 'اسم المستخدم', TextInputType.text),
+      const SizedBox(height: 18),
+      Row(children: [
+        for (final g in const [('أنثى', Color(0xFFD65CFF)), ('ذكر', Color(0xFF2E9BFF)), ('مخصص', Colors.white)])
+          Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: AnimatedScale(
+            scale: gender == g.$1 ? 1.08 : .94, duration: const Duration(milliseconds: 120),
+            child: MetalButton(g.$1, glow: g.$2, charm: false, onTap: () => setState(() => gender = g.$1)),
+          ))),
+      ]),
+    ],
     const SizedBox(height: 28),
-    MetalButton(busy ? 'جارٍ الدخول...' : 'دخول', icon: Icons.login, onTap: busy ? null : save),
+    MetalButton(busy ? 'جارٍ الدخول...' : login ? 'دخول' : 'إنشاء حساب',
+        icon: login ? Icons.login : Icons.person_add, onTap: busy ? null : save),
+    const SizedBox(height: 34),
+    MetalButton(login ? 'إنشاء حساب جديد' : 'لدي حساب', charm: false,
+        onTap: busy ? null : () => setState(() => login = !login)),
   ])));
 }
 
