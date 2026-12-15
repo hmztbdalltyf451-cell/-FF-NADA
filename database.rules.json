@@ -3,6 +3,11 @@
  "ids":{"$id":{".read":"auth!=null",".write":"auth!=null && !data.exists() && newData.val()===auth.uid"}},
  "users":{"$u":{".read":"auth!=null",".write":"auth.uid===$u",
    "name":{".validate":"newData.isString() && newData.val().length>=3 && newData.val().length<=16"}}},
+ "ratings":{"$u":{".read":"auth.uid===$u",".write":"auth.uid===$u",".validate":"newData.hasChildren(['s','t'])",
+   "s":{".validate":"newData.isNumber() && newData.val()>=1 && newData.val()<=5"},
+   "t":{".validate":"newData.isNumber()"},
+   "n":{".validate":"newData.isString() && newData.val().length<=16"},
+   "$other":{".validate":false}}},
  "requests":{"$to":{".read":"auth.uid===$to","$from":{
    ".read":"auth.uid===$from",
    ".write":"auth.uid===$to && !newData.exists() || auth.uid===$from && (!newData.exists() || !root.child('friends/'+$from+'/'+$to).exists() && auth.uid!==$to)"}}},
