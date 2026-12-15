@@ -161,10 +161,18 @@
     ".write": "root.child('devs/'+auth.uid).exists()"
    }
   },
-  "scriptFiles": {
+  "blobs": {
    "$s": {
-    ".read": "auth!=null && (root.child('scripts/'+$s+'/p').val()===0 || root.child('devs/'+auth.uid).exists())",
-    ".write": "root.child('devs/'+auth.uid).exists()"
+    ".write": "root.child('devs/'+auth.uid).exists()",
+    "f": {
+     ".read": "auth!=null && (root.child('scripts/'+$s+'/p').val()===0 || root.child('devs/'+auth.uid).exists())"
+    },
+    "v": {
+     ".read": "auth!=null"
+    },
+    "v2": {
+     ".read": "auth!=null"
+    }
    }
   }
  }
