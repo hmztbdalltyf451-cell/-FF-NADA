@@ -268,7 +268,21 @@ class _RegState extends State<Register> {
       await db.child('users/$uid').set({'name': n, 'age': a, 'gender': gender, 'id': id});
       await enter(n, id, null);
     } on FirebaseAuthException catch (e) {
-      if (mounted) say(context, authError(e.code), bad: true);
+      if (mounted) {
+        final m = authError(e.code);
+        if (m.startsWith('تعذر الدخول')) {
+          // خطأ غير معروف: نعرض الرسالة الحقيقية من Firebase مع زر نسخ
+          final full = '${e.code}: ${e.message}';
+          showCard(context: context, bad: true, title: 'تعذر الدخول',
+              message: full.length > 90 ? '${full.substring(0, 90)}...' : full,
+              buttons: [
+                const CardBtn('حسناً', primary: true),
+                CardBtn('نسخ', onTap: (_) => Clipboard.setData(ClipboardData(text: full))),
+              ]);
+        } else {
+          say(context, m, bad: true);
+        }
+      }
     } catch (e) {
       if (mounted) {
         final full = '$e';
