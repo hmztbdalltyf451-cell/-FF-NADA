@@ -9,7 +9,7 @@ jobs:
         with: {distribution: temurin, java-version: 21}
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
-      - run: flutter create --platforms=android --org com.nada .
+      - run: flutter create --platforms=android --org com.nada --project-name jesi_ff .
       - run: rm -rf test
       - run: |
           M=android/app/src/main/AndroidManifest.xml
