@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'package:archive/archive_io.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
@@ -18,7 +16,7 @@ import 'social.dart';
 import 'ui.dart';
 
 const maxScriptBytes = 80 * 1024 * 1024;
-const maxVideoBytes = 200 * 1024 * 1024;
+const maxVideoBytes = 40 * 1024 * 1024;
 
 /// ألوان الأسعار: 1-4 أخضر، 5-8 برتقالي، 9 وما فوق أحمر
 Color priceColor(int p) => p <= 4 ? const Color(0xFF2ECC71) : p <= 8 ? const Color(0xFFFF9A1E) : const Color(0xFFFF3B3B);
@@ -35,11 +33,6 @@ Widget priceChip(int p) => Container(
 
 String mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
 String safeName(String n) => n.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-String token() {
-  const c = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  final r = Random.secure();
-  return List.generate(20, (_) => c[r.nextInt(c.length)]).join();
-}
 
 Future<File> realFile(XFile x) async {
   final f = File(x.path);
@@ -78,8 +71,63 @@ Future<Src?> pickSrc(String kind) async {
   return Src(f, x.name, await f.length());
 }
 
-// ───────────── التحميل (مع بطاقة تقدم) ─────────────
-Future<File?> downloadWithCard(String url, String name, {String title = 'جارٍ التحميل'}) async {
+// ───────────── التخزين داخل قاعدة البيانات (مجاني بدون بطاقة) ─────────────
+/// يقسّم الملف إلى قطع ويحفظها في blobs/$sid/$part
+Future<void> putBlob(String sid, String part, File f, void Function(double) prog) async {
+  const chunk = 900 * 1024;
+  final size = await f.length();
+  final total = (size / chunk).ceil();
+  final raf = await f.open();
+  try {
+    for (var i = 0; i < total; i++) {
+      final bytes = await raf.read(chunk);
+      await db.child('blobs/$sid/$part/c/$i').set(base64Encode(bytes));
+      prog((i + 1) / total);
+    }
+  } finally {
+    await raf.close();
+  }
+  await db.child('blobs/$sid/$part').update({'n': total, 'sz': size});
+}
+
+/// يجمع قطع الملف من القاعدة (4 قطع بالتوازي لسرعة أعلى)
+Future<File?> getBlob(String sid, String part, String name, void Function(double) prog, bool Function() cancelled) async {
+  final n = (await db.child('blobs/$sid/$part/n').get()).value;
+  if (n is! num) return null;
+  final total = n.toInt();
+  final dir = await getTemporaryDirectory();
+  final f = File('${dir.path}/${safeName(name)}');
+  final tmp = File('${f.path}.part');
+  final sink = tmp.openWrite();
+  try {
+    final q = <Future<DataSnapshot>>[];
+    var next = 0;
+    for (var i = 0; i < total; i++) {
+      while (next < total && q.length < 4) {
+        q.add(db.child('blobs/$sid/$part/c/$next').get());
+        next++;
+      }
+      final snap = await q.removeAt(0);
+      final v = snap.value;
+      if (cancelled() || v is! String) {
+        await sink.close();
+        return null;
+      }
+      sink.add(base64Decode(v));
+      prog((i + 1) / total);
+    }
+    await sink.flush();
+    await sink.close();
+    if (await f.exists()) await f.delete();
+    return await tmp.rename(f.path);
+  } catch (_) {
+    try { await sink.close(); } catch (_) {}
+    return null;
+  }
+}
+
+/// بطاقة تقدم مع زر إلغاء أثناء تنفيذ مهمة تحميل
+Future<File?> withProgressCard(String title, Future<File?> Function(void Function(double) prog, bool Function() cancelled) job) async {
   final p = ValueNotifier<double>(0);
   var cancelled = false, finished = false;
   showCard(
@@ -93,24 +141,7 @@ Future<File?> downloadWithCard(String url, String name, {String title = 'جار�
   ).then((_) { if (!finished) cancelled = true; });
   File? out;
   try {
-    final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/${safeName(name)}');
-    final client = HttpClient();
-    final req = await client.getUrl(Uri.parse(url));
-    final res = await req.close();
-    final total = res.contentLength;
-    final sink = f.openWrite();
-    var got = 0;
-    await for (final chunk in res) {
-      if (cancelled) break;
-      sink.add(chunk);
-      got += chunk.length;
-      if (total > 0) p.value = got / total;
-    }
-    await sink.flush();
-    await sink.close();
-    client.close();
-    out = cancelled ? null : f;
+    out = await job((v) => p.value = v, () => cancelled);
   } catch (_) {
     out = null;
   }
@@ -266,22 +297,14 @@ class _ScriptFormState extends State<ScriptForm> {
     if (x == null) return;
     final f = await realFile(x);
     if (!await videoOk(f)) {
-      if (mounted) say(context, 'الفيديو يجب أن يكون أقل من 10 دقائق وبحجم أقل من 200 MB', bad: true);
+      if (mounted) say(context, 'الفيديو يجب أن يكون أقل من 10 دقائق وبحجم أقل من 40 MB', bad: true);
       return;
     }
     setState(() { if (light) { video2 = f; } else { video = f; } });
   }
 
-  Future<void> put(String path, File f, String type) async {
-    final task = FirebaseStorage.instance.ref(path).putFile(f, SettableMetadata(contentType: type));
-    final sub = task.snapshotEvents.listen((s) {
-      if (s.totalBytes > 0 && mounted) setState(() => prog = s.bytesTransferred / s.totalBytes);
-    });
-    try {
-      await task;
-    } finally {
-      await sub.cancel();
-    }
+  void setProg(double v) {
+    if (mounted) setState(() => prog = v);
   }
 
   Future<void> upload() async {
@@ -298,31 +321,25 @@ class _ScriptFormState extends State<ScriptForm> {
     if (err != null) return say(context, err, bad: true, title: 'تنبيه');
     setState(() { busy = true; prog = 0; });
     final id = db.child('scripts').push().key!;
-    final tok = token();
     try {
       final src = widget.src;
       stage = 'رفع السكريبت';
-      final path = 'scripts/$id/$tok/${safeName(src.name)}';
-      await put(path, src.file, src.name.toLowerCase().endsWith('.zip') ? 'application/zip' : 'application/octet-stream');
-      String? vp, vp2;
+      await putBlob(id, 'f', src.file, setProg);
       if (video != null) {
         stage = 'رفع الفيديو';
-        vp = 'videos/$id/$tok/video.mp4';
-        await put(vp, video!, 'video/mp4');
+        await putBlob(id, 'v', video!, setProg);
       }
       if (video2 != null) {
         stage = 'رفع النسخة الخفيفة';
-        vp2 = 'videos/$id/$tok/video_light.mp4';
-        await put(vp2, video2!, 'video/mp4');
+        await putBlob(id, 'v2', video2!, setProg);
       }
       stage = 'حفظ البيانات';
       await db.update({
         'scripts/$id': {
           'n': n, 'd': d, 'p': p, 'ic': icon, 'by': me, 't': ServerValue.timestamp, 'sz': src.size, 'fn': src.name,
-          if (vp != null) 'vp': vp,
-          if (vp2 != null) 'vp2': vp2,
+          if (video != null) 'vp': 'v',
+          if (video2 != null) 'vp2': 'v2',
         },
-        'scriptFiles/$id': {'path': path},
         'covers/$id': cover,
       });
       if (!mounted) return;
@@ -402,7 +419,7 @@ class _ScriptFormState extends State<ScriptForm> {
         TextField(controller: desc, maxLines: 5, maxLength: 800, enabled: !busy,
             decoration: deco('وصف السكريبت: ماذا يحتوي وما فائدته')),
         const SizedBox(height: 8),
-        const Text('فيديو التعليمات (اختياري، حتى 10 دقائق)'),
+        const Text('فيديو التعليمات (اختياري، حتى 10 دقائق و40 MB)'),
         const SizedBox(height: 6),
         videoPicker('رفع الفيديو', video, false),
         const SizedBox(height: 6),
@@ -492,11 +509,8 @@ class _ScriptDetailState extends State<ScriptDetail> {
   Future<void> getFree() async {
     if (!await confirmCard('تأكيد التحميل', 'تحميل «${d['n']}» مجاناً؟', context: context)) return;
     try {
-      final path = (await db.child('scriptFiles/${widget.id}/path').get()).value as String?;
-      if (path == null) throw 'no path';
-      final url = await FirebaseStorage.instance.ref(path).getDownloadURL();
       final fname = '${d['fn'] ?? 'script.zip'}';
-      final f = await downloadWithCard(url, fname);
+      final f = await withProgressCard('جارٍ التحميل', (prog, cancelled) => getBlob(widget.id, 'f', fname, prog, cancelled));
       if (f == null) return;
       showCard(bad: false, title: 'تم التحميل', message: 'اضغط «حفظ» لاختيار مكان الحفظ أو المشاركة.', buttons: [
         CardBtn('حفظ', primary: true, onTap: (close) { close(); Share.shareXFiles([XFile(f.path)]); }),
@@ -527,11 +541,7 @@ class _ScriptDetailState extends State<ScriptDetail> {
   Future<void> delete() async {
     if (!await confirmCard('حذف السكريبت', 'حذف «${d['n']}» نهائياً؟', bad: true, context: context)) return;
     try {
-      final path = (await db.child('scriptFiles/${widget.id}/path').get()).value as String?;
-      for (final x in [path, d['vp'], d['vp2']]) {
-        if (x is String) { try { await FirebaseStorage.instance.ref(x).delete(); } catch (_) {} }
-      }
-      await db.update({'scripts/${widget.id}': null, 'scriptFiles/${widget.id}': null, 'covers/${widget.id}': null});
+      await db.update({'scripts/${widget.id}': null, 'blobs/${widget.id}': null, 'covers/${widget.id}': null});
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) say(context, 'تعذر الحذف', bad: true);
@@ -574,7 +584,7 @@ class _ScriptDetailState extends State<ScriptDetail> {
             const SizedBox(height: 28),
             const Text('التعليمات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFFFFB84D))),
             const SizedBox(height: 8),
-            ScriptVideo({'الأصلية': vp, if (vp2 != null) 'خفيفة': vp2}, '${d['n']}'),
+            ScriptVideo(widget.id, {'الأصلية': 'v', if (vp2 != null) 'خفيفة': 'v2'}, '${d['n']}'),
           ],
         ]),
       ]),
@@ -583,16 +593,19 @@ class _ScriptDetailState extends State<ScriptDetail> {
 }
 
 class ScriptVideo extends StatefulWidget {
-  final Map<String, String> sources;
+  final String sid;
+  final Map<String, String> sources; // الجودة -> اسم الجزء (v / v2)
   final String title;
-  const ScriptVideo(this.sources, this.title, {super.key});
+  const ScriptVideo(this.sid, this.sources, this.title, {super.key});
   @override
   State<ScriptVideo> createState() => _ScriptVideoState();
 }
 class _ScriptVideoState extends State<ScriptVideo> {
   VideoPlayerController? c;
+  File? file;
   late String cur = widget.sources.keys.first;
   bool loading = true, error = false;
+  double dl = 0;
 
   @override
   void initState() {
@@ -603,15 +616,24 @@ class _ScriptVideoState extends State<ScriptVideo> {
   void dispose() { c?.dispose(); super.dispose(); }
 
   Future<void> load(String label, {Duration? at, bool play = false}) async {
-    setState(() { loading = true; error = false; cur = label; });
+    setState(() { loading = true; error = false; cur = label; dl = 0; });
     try {
-      final url = await FirebaseStorage.instance.ref(widget.sources[label]!).getDownloadURL();
-      final n = VideoPlayerController.networkUrl(Uri.parse(url));
+      final part = widget.sources[label]!;
+      final name = 'vid_${widget.sid}_$part.mp4';
+      final dir = await getTemporaryDirectory();
+      var f = File('${dir.path}/${safeName(name)}');
+      if (!await f.exists() || await f.length() == 0) {
+        final got = await getBlob(widget.sid, part, name, (v) { if (mounted) setState(() => dl = v); }, () => !mounted);
+        if (got == null) throw 'download';
+        f = got;
+      }
+      final n = VideoPlayerController.file(f);
       await n.initialize();
       if (at != null) await n.seekTo(at);
       n.addListener(() { if (mounted) setState(() {}); });
       final old = c;
       c = n;
+      file = f;
       if (play) await n.play();
       await old?.dispose();
     } catch (_) {
@@ -621,10 +643,9 @@ class _ScriptVideoState extends State<ScriptVideo> {
   }
 
   Future<void> download() async {
+    final f = file;
+    if (f == null) return;
     try {
-      final url = await FirebaseStorage.instance.ref(widget.sources[cur]!).getDownloadURL();
-      final f = await downloadWithCard(url, '${widget.title}_$cur.mp4', title: 'تحميل الفيديو');
-      if (f == null) return;
       await Gal.putVideo(f.path);
       popup('تم حفظ الفيديو في المعرض.', title: 'تم التحميل');
     } catch (_) {
@@ -639,7 +660,11 @@ class _ScriptVideoState extends State<ScriptVideo> {
     final v = c;
     if (error) return const Padding(padding: EdgeInsets.all(14), child: Text('تعذر تحميل الفيديو'));
     if (v == null || !v.value.isInitialized) {
-      return const SizedBox(height: 180, child: Center(child: CircularProgressIndicator()));
+      return SizedBox(height: 150, child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(width: 200, child: LinearProgressIndicator(value: dl > 0 ? dl : null)),
+        const SizedBox(height: 8),
+        Text(dl > 0 ? 'جارٍ تجهيز الفيديو ${(dl * 100).round()}%' : 'جارٍ تجهيز الفيديو...'),
+      ])));
     }
     final dur = v.value.duration.inMilliseconds;
     final pos = v.value.position.inMilliseconds.clamp(0, dur > 0 ? dur : 1);
@@ -667,13 +692,13 @@ class _ScriptVideoState extends State<ScriptVideo> {
           onChanged: (x) => v.seekTo(Duration(milliseconds: x.toInt())),
         )),
         Text(t(v.value.duration), style: const TextStyle(fontSize: 12)),
-        PopupMenuButton<String>(
+        if (widget.sources.length > 1) PopupMenuButton<String>(
           tooltip: 'الجودة',
           icon: const Icon(Icons.high_quality),
           onSelected: (l) { if (l != cur) load(l, at: v.value.position, play: v.value.isPlaying); },
           itemBuilder: (_) => [for (final k in widget.sources.keys) PopupMenuItem(value: k, child: Text(k == cur ? '✓ $k' : k))],
         ),
-        IconButton(icon: const Icon(Icons.download), tooltip: 'تحميل الفيديو', onPressed: download),
+        IconButton(icon: const Icon(Icons.download), tooltip: 'حفظ الفيديو', onPressed: download),
       ]),
     ]);
   }
