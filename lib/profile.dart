@@ -5,6 +5,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'filter.dart';
 import 'main.dart';
 import 'social.dart';
 import 'ui.dart';
@@ -69,6 +72,9 @@ void showProfile(BuildContext context, String uid, String Function(int) clock) =
           ? MemoryImage(base64Decode(u['photo'])) as ImageProvider
           : const AssetImage('assets/icon.png')),
       Text('${u['name'] ?? ''}', style: const TextStyle(fontSize: 22)),
+      if (u['id'] != null) Text('ID: ${u['id']}', style: const TextStyle(color: Colors.grey)),
+      if ('${u['bio'] ?? ''}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6),
+          child: Text('${u['bio']}', textAlign: TextAlign.center)),
       ListTile(leading: Icon(Icons.circle, size: 14, color: p['on'] == true ? Colors.green : Colors.grey),
           title: Text(p['on'] == true ? 'متصل الآن' : 'آخر اتصال: $when')),
       ListTile(
@@ -83,3 +89,103 @@ void showProfile(BuildContext context, String uid, String Function(int) clock) =
     ]));
   }),
 );
+
+/// صفحة الملف الشخصي: الاسم والصورة والـ ID (9 أرقام) ولمحة عن الشخصية
+class EditProfile extends StatefulWidget {
+  const EditProfile({super.key});
+  @override
+  State<EditProfile> createState() => _EditProfileState();
+}
+class _EditProfileState extends State<EditProfile> {
+  late final name = TextEditingController(text: prefs.getString('name'));
+  late final id = TextEditingController(text: prefs.getString('id'));
+  final bio = TextEditingController();
+  bool busy = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+  Future<void> load() async {
+    try {
+      await boot;
+      final s = await db.child('users/$me/bio').get();
+      if (mounted) bio.text = '${s.value ?? ''}';
+    } catch (_) {}
+  }
+
+  Future<void> save() async {
+    final n = name.text.trim(), i = id.text.trim(), b = bio.text.trim();
+    final oldN = prefs.getString('name') ?? '', oldI = prefs.getString('id') ?? '';
+    final idChanged = i != oldI, keyChanged = nameKey(n) != nameKey(oldN);
+    String? err;
+    if (n != oldN) err = checkName(n);
+    if (err == null && idChanged && !RegExp(r'^[0-9]{9}$').hasMatch(i)) err = 'الـ ID لازم يكون 9 أرقام بالضبط';
+    if (err != null) return say(context, err, bad: true, title: 'تنبيه');
+    setState(() => busy = true);
+    try {
+      await boot;
+      if (keyChanged) {
+        final o = (await db.child('usernames/${nameKey(n)}').get()).value;
+        if (o != null && o != me) {
+          if (mounted) say(context, 'الاسم محجوز، اختر غيره', bad: true);
+          setState(() => busy = false);
+          return;
+        }
+        if (o == null) await db.child('usernames/${nameKey(n)}').set(me);
+      }
+      if (idChanged) {
+        final o = (await db.child('ids/$i').get()).value;
+        if (o != null && o != me) {
+          if (mounted) say(context, 'هذا الـ ID مستخدم، اختر رقماً آخر', bad: true);
+          setState(() => busy = false);
+          return;
+        }
+        if (o == null) await db.child('ids/$i').set(me);
+      }
+      await db.child('users/$me').update({'name': n, 'bio': b, if (idChanged) 'id': i});
+      if (keyChanged) db.child('usernames/${nameKey(oldN)}').remove().ignore();
+      if (idChanged) db.child('ids/$oldI').remove().ignore();
+      await prefs.setString('name', n);
+      await prefs.setString('id', i);
+      photo.value++;
+      if (mounted) say(context, 'تم حفظ ملفك الشخصي', title: 'تم');
+    } catch (_) {
+      if (mounted) say(context, 'تعذر الحفظ، تأكد من الاتصال', bad: true);
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Widget field(TextEditingController c, String label, {TextInputType? t, int? max, int lines = 1, List<TextInputFormatter>? f}) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: TextField(controller: c, keyboardType: t, maxLength: max, maxLines: lines, inputFormatters: f,
+        decoration: InputDecoration(labelText: label, filled: true, fillColor: Colors.black54,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)))),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الملف الشخصي')),
+    body: Backdrop(child: ListView(padding: const EdgeInsets.all(22), children: [
+      Center(child: GestureDetector(
+        onTap: () { Sfx.click(); changePhoto(context); },
+        child: ValueListenableBuilder(valueListenable: photo, builder: (_, __, ___) {
+          final p = prefs.getString('photo');
+          return Stack(children: [
+            CircleAvatar(radius: 58, backgroundImage: p == null
+                ? const AssetImage('assets/icon.png') as ImageProvider : MemoryImage(base64Decode(p))),
+            const Positioned(bottom: 0, right: 0, child: CircleAvatar(radius: 17, backgroundColor: Colors.black87,
+                child: Icon(Icons.camera_alt, size: 18, color: Colors.white))),
+          ]);
+        }),
+      )),
+      const SizedBox(height: 6),
+      const Center(child: Text('اضغط على الصورة لتغييرها', style: TextStyle(color: Colors.grey, fontSize: 12))),
+      const SizedBox(height: 18),
+      field(name, 'اسم المستخدم', max: 16),
+      field(id, 'الـ ID (9 أرقام)', t: TextInputType.number, max: 9,
+          f: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(9)]),
+      field(bio, 'لمحة عن شخصيتك', lines: 3, max: 120),
+      const SizedBox(height: 6),
+      MetalButton(busy ? 'جارٍ الحفظ...' : 'حفظ', icon: Icons.save, charm: false, onTap: busy ? null : save),
+    ])),
+  );
+}
