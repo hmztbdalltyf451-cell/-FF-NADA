@@ -1,9 +1,10 @@
 import 'package:firebase_core/firebase_core.dart';
-// ضع قيم مشروعك من Firebase > Project settings
+
 const firebaseOptions = FirebaseOptions(
-  apiKey: 'API_KEY',
-  appId: 'APP_ID',
-  messagingSenderId: 'SENDER_ID',
-  projectId: 'PROJECT_ID',
-  databaseURL: 'DATABASE_URL',
+  apiKey: 'AIzaSyB_SJU4fTmIHVql4hMyipTj3N_wn_22XhE',
+  appId: '1:989570314649:android:a224d9eb617dbc62a0e308',
+  messagingSenderId: '989570314649',
+  projectId: 'slaw-3a991',
+  databaseURL: 'https://slaw-3a991-default-rtdb.europe-west1.firebasedatabase.app',
+  storageBucket: 'slaw-3a991.firebasestorage.app',
 );
