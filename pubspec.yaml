@@ -20,11 +20,22 @@ dependencies:
   file_selector: ^1.0.3
   crop_your_image: 1.1.0
   url_launcher: ^6.3.0
+  firebase_storage: ^12.3.0
+  archive: ^3.6.1
+  device_info_plus: ^10.1.2
 dev_dependencies:
   flutter_launcher_icons: ^0.14.1
 flutter:
   uses-material-design: true
   assets: [assets/, assets/stickers/]
+  fonts:
+    - family: GFF
+      fonts:
+        - asset: assets/fonts/GFFArabic.ttf
+        - asset: assets/fonts/GFF-Arabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/GFF-Arabic-Bold.ttf
+          weight: 700
 flutter_launcher_icons:
   android: true
   image_path: assets/icon.png
