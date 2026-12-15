@@ -32,7 +32,7 @@ void startAlerts() {
     }, onError: (_) => watched.remove(other));
   });
   db.child('rejected/$me').onChildAdded.listen((e) {
-    show('تم رفض طلب الصداقة');
+    popup('تم رفض طلب الصداقة', title: 'تنبيه');
     e.snapshot.ref.remove();
   });
 }

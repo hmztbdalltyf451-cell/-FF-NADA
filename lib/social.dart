@@ -29,6 +29,7 @@ class _FriendsState extends State<Friends> {
 
   Future<void> add() async {
     String msg;
+    var bad = true;
     try {
       final uid = (await db.child('ids/${id.text.trim()}').get()).value as String?;
       if (uid == null) {
@@ -37,16 +38,19 @@ class _FriendsState extends State<Friends> {
         msg = 'هذا حسابك';
       } else if ((await db.child('friends/$me/$uid').get()).exists) {
         msg = 'صديقك بالفعل';
+        bad = false;
       } else if ((await db.child('requests/$me/$uid').get()).exists) {
         msg = 'أرسل لك طلباً، اقبله من القائمة';
+        bad = false;
       } else {
         await db.child('requests/$uid/$me').set(true);
         msg = 'تم إرسال الطلب';
+        bad = false;
       }
     } catch (_) {
       msg = 'تعذر الإرسال';
     }
-    if (mounted) say(context, msg);
+    if (mounted) say(context, msg, bad: bad);
   }
 
   Future<void> answer(String uid, bool ok) async {
@@ -114,9 +118,9 @@ class _ChatState extends State<Chat> {
   static const colors = [Colors.white, Color(0xFFFFC46B), Color(0xFF9FD0FF), Color(0xFFFF9AD5), Color(0xFF9CFFB0)];
 
   Future<void> save(Uint8List bytes) async {
-    var msg = 'تم التنزيل';
-    try { await Gal.putImageBytes(bytes); } catch (_) { msg = 'تعذر التنزيل'; }
-    if (mounted) say(context, msg);
+    var msg = 'تم التنزيل', bad = false;
+    try { await Gal.putImageBytes(bytes); } catch (_) { msg = 'تعذر التنزيل'; bad = true; }
+    if (mounted) say(context, msg, bad: bad);
   }
 
   void plus() => showModalBottomSheet(context: context, builder: (c) => Column(mainAxisSize: MainAxisSize.min, children: [
@@ -132,7 +136,7 @@ class _ChatState extends State<Chat> {
       Navigator.pop(c);
       final f = await openFile();
       if (f == null || !mounted) return;
-      if (await f.length() > 1000000) { if (mounted) say(context, 'الحد 1 ميغابايت'); return; }
+      if (await f.length() > 1000000) { if (mounted) say(context, 'الحد 1 ميغابايت', bad: true); return; }
       final data = base64Encode(await f.readAsBytes());
       if (mounted) send('f', data, f.name);
     }),

@@ -3,8 +3,11 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'config.dart';
 import 'filter.dart';
@@ -28,6 +31,7 @@ Future<void> main() async {
   final w = prefs.getString('bg');
   if (w != null) wallpaper.value = base64Decode(w);
   shape.value = prefs.getInt('shape') ?? 0;
+  Music.load(prefs);
   boot = _boot();
   boot.then((_) {
     if (FirebaseAuth.instance.currentUser != null && prefs.getString('name') != null) Presence.start();
@@ -35,18 +39,89 @@ Future<void> main() async {
   Sfx.init().ignore();
   runApp(MaterialApp(
     title: 'NADA FF',
+    navigatorKey: navKey,
     scaffoldMessengerKey: messenger,
     debugShowCheckedModeBanner: false,
     theme: ThemeData.dark(useMaterial3: true),
     builder: (_, c) => Directionality(textDirection: TextDirection.rtl, child: c!),
     home: const Splash(),
   ));
+  watchNet();
 }
 
 void go(BuildContext c, Widget w) => Navigator.pushReplacement(c, MaterialPageRoute(builder: (_) => w));
-void say(BuildContext c, String m) => ScaffoldMessenger.of(c)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 2)));
+/// رسائل التطبيق: بطاقة حمراء للأخطاء (bad) وزرقاء للتأكيد والتنبيه
+void say(BuildContext c, String m, {bool bad = false, String? title}) => popup(m, bad: bad, title: title, context: c);
+
+/// مراقبة الاتصال: فشل الاتصال (حمراء) / تبدّل الشبكة (زرقاء)
+bool _offCard = false;
+Future<void> watchNet() async {
+  bool off(List<ConnectivityResult> r) => r.isEmpty || r.every((x) => x == ConnectivityResult.none);
+  var last = await Connectivity().checkConnectivity();
+  Connectivity().onConnectivityChanged.listen((r) {
+    final was = last;
+    last = r;
+    if (off(r)) {
+      if (_offCard) return;
+      _offCard = true;
+      showCard(bad: true, title: 'فشل الاتصال', message: 'تعذر الاتصال بالإنترنت، تحقق من الشبكة.',
+          buttons: const [CardBtn('حسناً', primary: true)]).then((_) => _offCard = false);
+    } else if (!off(was)) {
+      if (was.contains(ConnectivityResult.wifi) && !r.contains(ConnectivityResult.wifi) && r.contains(ConnectivityResult.mobile)) {
+        popup('تم التحويل إلى بيانات الهاتف', title: 'تغيّر الشبكة');
+      } else if (was.contains(ConnectivityResult.mobile) && r.contains(ConnectivityResult.wifi)) {
+        popup('تم الاتصال عبر Wi-Fi', title: 'تغيّر الشبكة');
+      }
+    }
+  });
+}
+
+Future<void> contactDev(BuildContext context) async {
+  try {
+    final ok = await launchUrl(Uri.parse('https://wa.me/201096634807'), mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) say(context, 'تعذر فتح واتساب', bad: true);
+  } catch (_) {
+    if (context.mounted) say(context, 'تعذر فتح واتساب', bad: true);
+  }
+}
+
+/// بطاقة التقييم: 5 نجوم + إرسال + إغلاق
+Future<void> rateDialog(BuildContext context) {
+  final stars = ValueNotifier<int>(0);
+  final hint = ValueNotifier<String>('');
+  return showCard(
+    context: context,
+    bad: false,
+    title: 'تقييمك يهمنا 🙂',
+    body: Column(mainAxisSize: MainAxisSize.min, children: [
+      ValueListenableBuilder(valueListenable: stars, builder: (_, v, __) => Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 1; i <= 5; i++)
+          GestureDetector(
+            onTap: () { Sfx.click(); stars.value = i; hint.value = ''; },
+            child: Icon(i <= v ? Icons.star_rounded : Icons.star_outline_rounded, size: 34,
+                color: i <= v ? const Color(0xFFFFC21E) : Colors.white54),
+          ),
+      ])),
+      ValueListenableBuilder(valueListenable: hint, builder: (_, h, __) =>
+          h.isEmpty ? const SizedBox(height: 0) : Text(h, style: const TextStyle(color: Color(0xFFFFB066), fontSize: 12))),
+    ]),
+    buttons: [
+      CardBtn('إرسال', primary: true, onTap: (close) async {
+        if (stars.value == 0) { hint.value = 'اختر عدد النجوم أولاً'; return; }
+        try {
+          await boot;
+          await FirebaseDatabase.instance.ref('ratings/${FirebaseAuth.instance.currentUser!.uid}').set(
+              {'s': stars.value, 't': ServerValue.timestamp, 'n': prefs.getString('name') ?? ''}).timeout(const Duration(seconds: 10));
+          close();
+          popup('شكراً لك على تقييمك ❤️', title: 'تم الإرسال');
+        } catch (_) {
+          hint.value = 'تعذر الإرسال، حاول لاحقاً';
+        }
+      }),
+      const CardBtn('إغلاق'),
+    ],
+  );
+}
 
 class Splash extends StatefulWidget {
   const Splash({super.key});
@@ -68,7 +143,9 @@ class _SplashState extends State<Splash> {
   void next() {
     if (done || !mounted) return;
     done = true;
-    go(context, prefs.getString('name') == null ? const Register() : const Home());
+    final known = prefs.getString('name') != null;
+    if (known) Music.start();
+    go(context, known ? const Home() : const Register());
   }
   @override
   void dispose() { v.dispose(); super.dispose(); }
@@ -91,7 +168,10 @@ class _RegState extends State<Register> {
   final email = TextEditingController(), pass = TextEditingController(), pass2 = TextEditingController();
   bool login = false;
   String? gender;
-  bool busy = false;
+  bool busy = false, fog = false;
+  late DateTime t0;
+  // أقل مدة تظهر فيها دائرة التحميل (يمكن تغييرها)
+  static const minLoad = Duration(seconds: 5);
 
   String authError(String code) => switch (code) {
     'invalid-email' => 'البريد غير صحيح',
@@ -112,7 +192,14 @@ class _RegState extends State<Register> {
       await prefs.remove('photo');
     }
     Presence.start();
-    if (mounted) go(context, const Home());
+    final rest = minLoad - DateTime.now().difference(t0);
+    if (rest > Duration.zero) await Future.delayed(rest);
+    if (!mounted) return;
+    setState(() => fog = true);
+    await Future.delayed(const Duration(milliseconds: 750));
+    if (!mounted) return;
+    Sfx.play('gfgf.mp3');
+    Navigator.pushReplacement(context, fogRoute(const Home()));
   }
 
   Future<void> save() async {
@@ -125,7 +212,9 @@ class _RegState extends State<Register> {
         : pass.text != pass2.text ? 'كلمتا المرور غير متطابقتين'
         : (a == null || a < 10 || a > 99) ? 'اكتب عمرك بشكل صحيح'
         : gender == null ? 'حدد الجنس' : checkName(n);
-    if (err != null) return say(context, err);
+    if (err != null) return say(context, err, bad: true, title: 'تنبيه');
+    t0 = DateTime.now();
+    Sfx.play('njnj.mp3', onDone: Music.start);
     setState(() => busy = true);
     var step = 'الدخول بالبريد';
     try {
@@ -152,7 +241,7 @@ class _RegState extends State<Register> {
       }
       if (login) {
         if (mounted) {
-          say(context, 'أكمل بيانات حسابك');
+          say(context, 'أكمل بيانات حسابك', title: 'تنبيه');
           setState(() { login = false; busy = false; pass2.text = pass.text; });
         }
         return;
@@ -162,7 +251,7 @@ class _RegState extends State<Register> {
       final owner = (await key.get().timeout(const Duration(seconds: 10))).value;
       if (owner != null && owner != uid) {
         if (mounted) {
-          say(context, 'الاسم محجوز، اختر غيره');
+          say(context, 'الاسم محجوز، اختر غيره', bad: true);
           setState(() => busy = false);
         }
         return;
@@ -179,12 +268,16 @@ class _RegState extends State<Register> {
       await db.child('users/$uid').set({'name': n, 'age': a, 'gender': gender, 'id': id});
       await enter(n, id, null);
     } on FirebaseAuthException catch (e) {
-      if (mounted) say(context, authError(e.code));
+      if (mounted) say(context, authError(e.code), bad: true);
     } catch (e) {
       if (mounted) {
-        showDialog(context: context, builder: (_) => AlertDialog(
-            title: Text('فشل في: $step'),
-            content: SingleChildScrollView(child: SelectableText('$e', textDirection: TextDirection.ltr))));
+        final full = '$e';
+        showCard(context: context, bad: true, title: 'فشل في: $step',
+            message: full.length > 90 ? '${full.substring(0, 90)}...' : full,
+            buttons: [
+              const CardBtn('حسناً', primary: true),
+              CardBtn('نسخ', onTap: (_) => Clipboard.setData(ClipboardData(text: full))),
+            ]);
       }
     }
     if (mounted) setState(() => busy = false);
@@ -197,7 +290,8 @@ class _RegState extends State<Register> {
   );
 
   @override
-  Widget build(BuildContext context) => Scaffold(body: Backdrop(child: ListView(padding: const EdgeInsets.all(22), children: [
+  Widget build(BuildContext context) => Scaffold(body: Stack(fit: StackFit.expand, children: [
+    Backdrop(child: ListView(padding: const EdgeInsets.all(22), children: [
     Image.asset('assets/logo.png', height: 210),
     const SizedBox(height: 16),
     field(email, 'البريد الإلكتروني', TextInputType.emailAddress),
@@ -225,7 +319,26 @@ class _RegState extends State<Register> {
     const SizedBox(height: 34),
     MetalButton(login ? 'إنشاء حساب جديد' : 'لدي حساب', charm: false,
         onTap: busy ? null : () => setState(() => login = !login)),
-  ])));
+    const SizedBox(height: 34),
+    MetalButton('ضيف 👤', charm: false, onTap: busy ? null : () => say(context, 'عذراً هذا الخيار تحت الصيانة...', bad: true, title: 'عذراً')),
+  ])),
+    // زر التواصل مع المطورين
+    SafeArea(child: Align(alignment: Alignment.topRight, child: Padding(padding: const EdgeInsets.all(8), child: GestureDetector(
+      onTap: () { Sfx.click(); contactDev(context); },
+      child: Container(
+        width: 42, height: 42,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.black87,
+            border: Border.all(color: const Color(0xFFFF8A1E), width: 1.5),
+            boxShadow: const [BoxShadow(color: Color(0x88FF8A1E), blurRadius: 10)]),
+        child: const Icon(Icons.support_agent, color: Colors.white, size: 24),
+      ),
+    )))),
+    // دائرة التحميل + الضباب
+    if (busy) Positioned.fill(child: Stack(fit: StackFit.expand, children: [
+      const ColoredBox(color: Color(0xCC000000), child: Center(child: LoadingRing())),
+      AnimatedOpacity(opacity: fog ? 1 : 0, duration: const Duration(milliseconds: 700), child: const Fog(opacity: 1)),
+    ])),
+  ]));
 }
 
 final photo = ValueNotifier<int>(0);
@@ -242,7 +355,7 @@ Future<void> changePhoto(BuildContext context) async {
     await prefs.setString('photo', img);
     photo.value++;
   } catch (_) {
-    if (context.mounted) say(context, 'تعذر رفع الصورة');
+    if (context.mounted) say(context, 'تعذر رفع الصورة', bad: true);
   }
 }
 
@@ -250,9 +363,22 @@ class Home extends StatelessWidget {
   const Home({super.key});
   void settings(BuildContext context) => showModalBottomSheet(context: context, isScrollControlled: true, builder: (c) => Padding(
     padding: const EdgeInsets.all(20),
-    child: Column(mainAxisSize: MainAxisSize.min, children: [
+    child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
       SelectableText('ID: ${prefs.getString('id') ?? ''}', style: const TextStyle(fontSize: 20)),
       const SizedBox(height: 16),
+      const Text('مستوى الموسيقى'),
+      StatefulBuilder(builder: (_, set) => Row(children: [
+        IconButton(
+          icon: Icon(Music.on && Music.volume > 0 ? Icons.music_note : Icons.music_off),
+          onPressed: () async { await Music.toggle(); set(() {}); },
+        ),
+        Expanded(child: Slider(
+          value: Music.on ? Music.volume : 0, min: 0, max: 1,
+          onChanged: (v) { Music.setVolume(v); set(() {}); },
+          onChangeEnd: (_) => Music.save(),
+        )),
+        SizedBox(width: 44, child: Text('${((Music.on ? Music.volume : 0) * 100).round()}%')),
+      ])),
       StatefulBuilder(builder: (_, set) => SwitchListTile(title: const Text('توقيت 24 ساعة'),
           value: prefs.getBool('h24') ?? false, onChanged: (v) async { await prefs.setBool('h24', v); set(() {}); })),
       ListTile(leading: const Icon(Icons.wallpaper), title: const Text('تغيير الخلفية'), onTap: () async {
@@ -279,13 +405,13 @@ class Home extends StatelessWidget {
             prefs.setInt('accent', color.value);
           }),
       ]),
-    ]),
+    ])),
   ));
 
   @override
   Widget build(BuildContext context) {
     const items = [('السكريبتات', Icons.code), ('البنال', Icons.dashboard), ('طلب الإعدادات', Icons.tune),
-      ('مسرع FREE FIRE', Icons.rocket_launch), ('الأصدقاء ↓', Icons.group)];
+      ('مسرع FREE FIRE', Icons.rocket_launch), ('الأصدقاء ↓', Icons.group), ('قيّم التطبيق ⭐', Icons.star_rate)];
     return Scaffold(body: Backdrop(child: ValueListenableBuilder(
       valueListenable: shape,
       builder: (_, __, ___) => ValueListenableBuilder(valueListenable: accent, builder: (_, __, ___) => ListView(padding: const EdgeInsets.all(22), children: [
@@ -309,7 +435,9 @@ class Home extends StatelessWidget {
               key: ValueKey('$i${accent.value}${shape.value}'), icon: items[i].$2, phase: i * .19,
               onTap: () => i == 4
                   ? Navigator.push(context, MaterialPageRoute(builder: (_) => const Friends()))
-                  : say(context, 'تحت التطوير...'))),
+                  : i == 5
+                      ? rateDialog(context)
+                      : say(context, 'تحت التطوير...', title: 'قريباً'))),
       ]),
     ))));
   }
