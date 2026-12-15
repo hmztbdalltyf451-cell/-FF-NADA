@@ -9,7 +9,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dev.dart';
 import 'main.dart';
+import 'scripts.dart';
 import 'ui.dart';
 
 const stickerCount = 24;
@@ -18,6 +20,139 @@ String get me => FirebaseAuth.instance.currentUser!.uid;
 Widget nameOf(String uid) => FutureBuilder(
     future: db.child('users/$uid/name').get(),
     builder: (_, s) => Text('${s.data?.value ?? '...'}'));
+
+Future<void> answerRequest(BuildContext context, String uid, bool ok) async {
+  Sfx.click();
+  try {
+    await db.update({
+      'requests/$me/$uid': null,
+      if (!ok) 'rejected/$uid/$me': true,
+      if (ok) 'friends/$me/$uid': true,
+      if (ok) 'friends/$uid/$me': true,
+    });
+    if (context.mounted) say(context, ok ? 'تمت إضافة الصديق، تقدر تراسله من قائمة الأصدقاء' : 'تم رفض الطلب', title: ok ? 'تم القبول' : 'تم الرفض');
+  } catch (_) {
+    if (context.mounted) say(context, 'تعذر تنفيذ الإجراء', bad: true);
+  }
+}
+
+/// فتح دردشة خاصة (للمطورين مع أي عضو، وللأعضاء مع المطورين) حتى دون صداقة
+Future<void> openDm(BuildContext context, String other) async {
+  try {
+    await db.update({'dm/$me/$other': true, 'dm/$other/$me': true});
+  } catch (_) {}
+  if (context.mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => Chat(other)));
+}
+
+ImageProvider _photoOf(String? p) => p == null ? const AssetImage('assets/icon.png') as ImageProvider : MemoryImage(base64Decode(p));
+
+class UserAvatar extends StatelessWidget {
+  final String uid;
+  final double radius;
+  const UserAvatar(this.uid, {super.key, this.radius = 20});
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+      future: db.child('users/$uid/photo').get(),
+      builder: (_, s) => CircleAvatar(radius: radius, backgroundImage: _photoOf(s.data?.value as String?)));
+}
+
+/// سطر طلب صداقة: الصورة والاسم والـ ID مع زر قبول ورفض
+class RequestTile extends StatelessWidget {
+  final String uid;
+  const RequestTile(this.uid, {super.key});
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: db.child('users/$uid').get(),
+    builder: (_, s) {
+      final u = (s.data?.value as Map?) ?? {};
+      final bio = '${u['bio'] ?? ''}';
+      return ListTile(
+        leading: CircleAvatar(radius: 24, backgroundImage: _photoOf(u['photo'] as String?)),
+        title: Text('${u['name'] ?? '...'}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text('ID: ${u['id'] ?? ''}${bio.isEmpty ? '' : '\n$bio'}', maxLines: 3, overflow: TextOverflow.ellipsis),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(icon: const Icon(Icons.check_circle, color: Colors.green, size: 30), onPressed: () => answerRequest(context, uid, true)),
+          IconButton(icon: const Icon(Icons.cancel, color: Colors.red, size: 30), onPressed: () => answerRequest(context, uid, false)),
+        ]),
+      );
+    },
+  );
+}
+
+void requestsSheet(BuildContext context) => showModalBottomSheet(
+  context: context,
+  isScrollControlled: true,
+  builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(mainAxisSize: MainAxisSize.min, children: [
+    const Text('الإشعارات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 8),
+    Flexible(child: ListView(shrinkWrap: true, children: [
+      StreamBuilder(stream: db.child('requests/$me').onValue, builder: (_, s) {
+        final m = (s.data?.snapshot.value as Map?) ?? {};
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('طلبات الصداقة', style: TextStyle(color: Colors.grey))),
+          if (m.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('لا توجد طلبات صداقة')),
+          for (final k in m.keys) RequestTile('$k', key: ValueKey('$k')),
+        ]);
+      }),
+      if (isDev) StreamBuilder(stream: db.child('appeals').onValue, builder: (_, s) {
+        final m = (s.data?.snapshot.value as Map?) ?? {};
+        final rows = <(String, String, Map)>[];
+        for (final u in m.entries) {
+          if (u.value is Map) {
+            for (final p in (u.value as Map).entries) {
+              if (p.value is Map) rows.add(('${u.key}', '${p.key}', p.value as Map));
+            }
+          }
+        }
+        rows.sort((a, b) => ((b.$3['t'] as num?) ?? 0).compareTo((a.$3['t'] as num?) ?? 0));
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Divider(),
+          const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('رسائل المحظورين (للمطورين)', style: TextStyle(color: Colors.grey))),
+          if (rows.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('لا توجد رسائل')),
+          for (final (uid, pid, v) in rows) ListTile(
+            title: Text('${v['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text('${v['text'] ?? ''}'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(icon: const Icon(Icons.chat), tooltip: 'رد', onPressed: () => openDm(context, uid)),
+              IconButton(icon: const Icon(Icons.lock_open, color: Colors.green), tooltip: 'رفع الحظر', onPressed: () async {
+                try { await db.child('bans/$uid').remove(); } catch (_) {}
+              }),
+              IconButton(icon: const Icon(Icons.delete, color: Colors.red), tooltip: 'حذف', onPressed: () async {
+                try { await db.child('appeals/$uid/$pid').remove(); } catch (_) {}
+              }),
+            ]),
+          ),
+        ]);
+      }),
+    ])),
+  ]))),
+);
+
+/// زر الجرس: يعرض عدد الإشعارات (طلبات الصداقة + رسائل المحظورين للمطورين)
+class RequestBell extends StatelessWidget {
+  const RequestBell({super.key});
+  @override
+  Widget build(BuildContext context) => FutureBuilder(future: boot, builder: (ctx, b) {
+    if (b.connectionState != ConnectionState.done || b.hasError || FirebaseAuth.instance.currentUser == null) {
+      return const IconButton(icon: Icon(Icons.notifications), onPressed: null);
+    }
+    return StreamBuilder(stream: db.child('requests/$me').onValue, builder: (_, s) {
+      final n = ((s.data?.snapshot.value as Map?) ?? {}).length;
+      Widget bell(int total) => IconButton(
+        icon: Badge(isLabelVisible: total > 0, label: Text('$total'), child: const Icon(Icons.notifications)),
+        onPressed: () { Sfx.click(); requestsSheet(context); },
+      );
+      if (!isDev) return bell(n);
+      return StreamBuilder(stream: db.child('appeals').onValue, builder: (_, a) {
+        var c = 0;
+        for (final u in ((a.data?.snapshot.value as Map?) ?? {}).values) {
+          if (u is Map) c += u.length;
+        }
+        return bell(n + c);
+      });
+    });
+  });
+}
 
 class Friends extends StatefulWidget {
   const Friends({super.key});
@@ -53,17 +188,6 @@ class _FriendsState extends State<Friends> {
     if (mounted) say(context, msg, bad: bad);
   }
 
-  Future<void> answer(String uid, bool ok) async {
-    Sfx.click();
-    await db.update({
-      'requests/$me/$uid': null,
-      if (!ok) 'rejected/$uid/$me': true,
-      if (ok) 'friends/$me/$uid': true,
-      if (ok) 'friends/$uid/$me': true,
-    });
-    if (mounted) say(context, ok ? 'تمت الإضافة' : 'تم رفض الطلب');
-  }
-
   Widget list(String path, Widget Function(String) row) => StreamBuilder(
       stream: db.child(path).onValue,
       builder: (_, s) {
@@ -84,13 +208,10 @@ class _FriendsState extends State<Friends> {
         MetalButton('إضافة صديق', icon: Icons.person_add, charm: false, onTap: add),
         const SizedBox(height: 20),
         const Text('طلبات الصداقة'),
-        list('requests/$me', (u) => ListTile(title: nameOf(u), trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          IconButton(icon: const Icon(Icons.check, color: Colors.green), onPressed: () => answer(u, true)),
-          IconButton(icon: const Icon(Icons.close, color: Colors.red), onPressed: () => answer(u, false)),
-        ]))),
+        list('requests/$me', (u) => RequestTile(u)),
         const Divider(),
         list('friends/$me', (u) => ListTile(
-            leading: const Icon(Icons.person), title: nameOf(u),
+            leading: UserAvatar(u), title: nameOf(u),
             onTap: () { Sfx.click(); Navigator.push(context, MaterialPageRoute(builder: (_) => Chat(u))); })),
       ]);
     })),
@@ -215,6 +336,8 @@ class _ChatState extends State<Chat> {
         ),
       );
     }
+    final sc = m['sc'];
+    if (sc is Map) body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [body, ScriptRefCard(sc)]);
     return Dismissible(
       key: ValueKey(k),
       confirmDismiss: (_) async {

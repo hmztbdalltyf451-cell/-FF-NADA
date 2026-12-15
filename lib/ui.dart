@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
@@ -171,7 +172,9 @@ class MetalButton extends StatefulWidget {
   final Color? glow;
   final double phase;
   final bool charm;
-  const MetalButton(this.text, {super.key, this.icon, this.onTap, this.glow, this.phase = 0, this.charm = true});
+  final Widget? leading, trailing;
+  final Color? tint;
+  const MetalButton(this.text, {super.key, this.icon, this.onTap, this.glow, this.phase = 0, this.charm = true, this.leading, this.trailing, this.tint});
   @override
   State<MetalButton> createState() => _MetalState();
 }
@@ -184,6 +187,7 @@ class _MetalState extends State<MetalButton> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final glow = widget.glow ?? const Color(0xFFFF8A1E);
+    final tint = widget.tint ?? accent.value;
     return Opacity(
       opacity: widget.onTap == null ? .4 : 1,
       child: GestureDetector(
@@ -205,7 +209,7 @@ class _MetalState extends State<MetalButton> with SingleTickerProviderStateMixin
                     shape: shapeOf(14),
                     gradient: SweepGradient(
                       transform: GradientRotation(t * 2 * pi),
-                      colors: [const Color(0xFF555A61), accent.value, const Color(0xFF555A61), glow, const Color(0xFFFFD36A), const Color(0xFF555A61)],
+                      colors: [const Color(0xFF555A61), tint, const Color(0xFF555A61), glow, const Color(0xFFFFD36A), const Color(0xFF555A61)],
                     ),
                     shadows: [BoxShadow(color: glow.withOpacity(down ? .8 : .2 + .2 * sin(t * 2 * pi).abs()), blurRadius: down ? 22 : 12)],
                   ),
@@ -220,9 +224,11 @@ class _MetalState extends State<MetalButton> with SingleTickerProviderStateMixin
                       colors: [Color(0xFF3A3D43), Color(0xFF15161A), Color(0xFF26282D), Color(0xFF0B0B0D)]),
                 ),
                 child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  if (widget.icon != null) ...[Icon(widget.icon, color: accent.value), const SizedBox(width: 8)],
-                  Text(widget.text, style: TextStyle(color: accent.value, fontSize: 17, fontWeight: FontWeight.w900,
-                      shadows: const [Shadow(offset: Offset(0, 2), blurRadius: 3)])),
+                  if (widget.leading != null) ...[widget.leading!, const SizedBox(width: 10)],
+                  if (widget.icon != null) ...[Icon(widget.icon, color: tint), const SizedBox(width: 8)],
+                  Flexible(child: Text(widget.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: tint, fontSize: 17, fontWeight: FontWeight.w900,
+                      shadows: const [Shadow(offset: Offset(0, 2), blurRadius: 3)]))),
+                  if (widget.trailing != null) ...[const SizedBox(width: 10), widget.trailing!],
                 ]),
               ),
             ),
@@ -512,3 +518,13 @@ Route<T> fogRoute<T>(Widget page) => PageRouteBuilder<T>(
     AnimatedBuilder(animation: a, builder: (_, __) => Fog(opacity: 1 - Curves.easeIn.transform(a.value))),
   ]),
 );
+
+/// بطاقة تأكيد (زرقاء أو حمراء) تُرجع true عند الموافقة
+Future<bool> confirmCard(String title, String message, {bool bad = false, String yes = 'تأكيد', String no = 'إلغاء', BuildContext? context}) {
+  final done = Completer<bool>();
+  showCard(context: context, bad: bad, title: title, message: message, buttons: [
+    CardBtn(yes, primary: true, onTap: (close) { if (!done.isCompleted) done.complete(true); close(); }),
+    CardBtn(no, onTap: (close) { if (!done.isCompleted) done.complete(false); close(); }),
+  ]).then((_) { if (!done.isCompleted) done.complete(false); });
+  return done.future;
+}

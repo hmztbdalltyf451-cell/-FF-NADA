@@ -9,7 +9,12 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
+import 'chatlist.dart';
 import 'config.dart';
+import 'dev.dart';
+import 'device.dart';
+import 'group.dart';
+import 'scripts.dart';
 import 'filter.dart';
 import 'media.dart';
 import 'profile.dart';
@@ -42,11 +47,19 @@ Future<void> main() async {
     navigatorKey: navKey,
     scaffoldMessengerKey: messenger,
     debugShowCheckedModeBanner: false,
-    theme: ThemeData.dark(useMaterial3: true),
+    theme: _theme(),
     builder: (_, c) => Directionality(textDirection: TextDirection.rtl, child: c!),
     home: const Splash(),
   ));
   watchNet();
+}
+
+ThemeData _theme() {
+  final base = ThemeData.dark(useMaterial3: true);
+  return base.copyWith(
+    textTheme: base.textTheme.apply(fontFamily: 'GFF'),
+    primaryTextTheme: base.primaryTextTheme.apply(fontFamily: 'GFF'),
+  );
 }
 
 void go(BuildContext c, Widget w) => Navigator.pushReplacement(c, MaterialPageRoute(builder: (_) => w));
@@ -192,6 +205,8 @@ class _RegState extends State<Register> {
       await prefs.remove('photo');
     }
     Presence.start();
+    try { await ensureDev(); } catch (_) {}
+    try { await db.child('group/members/$me').set(true); } catch (_) {}
     final rest = minLoad - DateTime.now().difference(t0);
     if (rest > Duration.zero) await Future.delayed(rest);
     if (!mounted) return;
@@ -200,6 +215,7 @@ class _RegState extends State<Register> {
     if (!mounted) return;
     Sfx.play('gfgf.mp3');
     Navigator.pushReplacement(context, fogRoute(const Home()));
+    devWelcome();
   }
 
   Future<void> save() async {
@@ -261,7 +277,7 @@ class _RegState extends State<Register> {
       step = 'إنشاء ID';
       String id = '';
       for (var i = 0; i < 5; i++) {
-        id = '${10000000 + Random.secure().nextInt(90000000)}';
+        id = '${100000000 + Random.secure().nextInt(900000000)}';
         try { await db.child('ids/$id').set(uid); break; } catch (_) { if (i == 4) rethrow; }
       }
       step = 'حفظ بيانات المستخدم';
@@ -373,13 +389,38 @@ Future<void> changePhoto(BuildContext context) async {
   }
 }
 
-class Home extends StatelessWidget {
+class Home extends StatefulWidget {
   const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+class _HomeState extends State<Home> {
+  @override
+  void initState() {
+    super.initState();
+    bootHome(context);
+    boot.then((_) { if (mounted) setState(() {}); }).ignore();
+  }
+
+  void tap(int i) {
+    switch (i) {
+      case 0: Navigator.push(context, MaterialPageRoute(builder: (_) => const ScriptsPage()));
+      case 2: Navigator.push(context, MaterialPageRoute(builder: (_) => const DevicePage()));
+      case 3: Navigator.push(context, MaterialPageRoute(builder: (_) => const DevicePage(autoBoost: true)));
+      default: say(context, 'تحت التطوير...', title: 'قريباً');
+    }
+  }
+
   void settings(BuildContext context) => showModalBottomSheet(context: context, isScrollControlled: true, builder: (c) => Padding(
     padding: const EdgeInsets.all(20),
     child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
       SelectableText('ID: ${prefs.getString('id') ?? ''}', style: const TextStyle(fontSize: 20)),
-      const SizedBox(height: 16),
+      const SizedBox(height: 8),
+      ListTile(leading: const Icon(Icons.person), title: const Text('الملف الشخصي'), onTap: () {
+        Navigator.pop(c);
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const EditProfile()));
+      }),
+      const SizedBox(height: 8),
       const Text('مستوى الموسيقى'),
       StatefulBuilder(builder: (_, set) => Row(children: [
         IconButton(
@@ -424,14 +465,14 @@ class Home extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const items = [('السكريبتات', Icons.code), ('البنال', Icons.dashboard), ('طلب الإعدادات', Icons.tune),
-      ('مسرع FREE FIRE', Icons.rocket_launch), ('الأصدقاء ↓', Icons.group), ('قيّم التطبيق ⭐', Icons.star_rate)];
+    const items = [('السكريبتات', Icons.code), ('البنال', Icons.dashboard), ('إعدادات الجهاز', Icons.tune),
+      ('مسرع FREE FIRE', Icons.rocket_launch), ('الدردشات', Icons.chat_bubble), ('', Icons.group)];
     return Scaffold(body: Backdrop(child: ValueListenableBuilder(
       valueListenable: shape,
       builder: (_, __, ___) => ValueListenableBuilder(valueListenable: accent, builder: (_, __, ___) => ListView(padding: const EdgeInsets.all(22), children: [
         Row(children: [
           GestureDetector(
-            onTap: () { Sfx.click(); changePhoto(context); },
+            onTap: () { Sfx.click(); Navigator.push(context, MaterialPageRoute(builder: (_) => const EditProfile())); },
             child: ValueListenableBuilder(valueListenable: photo, builder: (_, __, ___) {
               final p = prefs.getString('photo');
               return CircleAvatar(radius: 26, backgroundImage: p == null
@@ -440,19 +481,28 @@ class Home extends StatelessWidget {
             }),
           ),
           const SizedBox(width: 12),
-          Expanded(child: Text(prefs.getString('name') ?? '', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+          Expanded(child: ValueListenableBuilder(valueListenable: photo, builder: (_, __, ___) => Row(children: [
+            Flexible(child: Text(prefs.getString('name') ?? '', maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+            if (isDev) const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.verified, color: Color(0xFF4C9BFF), size: 20)),
+          ]))),
+          IconButton(
+            iconSize: 20, tooltip: 'قيّم التطبيق',
+            icon: const Icon(Icons.star_rounded, color: Color(0xFFFFC21E)),
+            onPressed: () { Sfx.click(); rateDialog(context); },
+          ),
+          const RequestBell(),
           IconButton(icon: const Icon(Icons.settings), onPressed: () { Sfx.click(); settings(context); }),
         ]),
         const SizedBox(height: 34),
         for (var i = 0; i < items.length; i++)
-          Padding(padding: const EdgeInsets.only(bottom: 34), child: MetalButton(items[i].$1,
-              key: ValueKey('$i${accent.value}${shape.value}'), icon: items[i].$2, phase: i * .19,
-              onTap: () => i == 4
-                  ? Navigator.push(context, MaterialPageRoute(builder: (_) => const Friends()))
-                  : i == 5
-                      ? rateDialog(context)
-                      : say(context, 'تحت التطوير...', title: 'قريباً'))),
-      ]),
-    ))));
+          Padding(padding: const EdgeInsets.only(bottom: 34), child: i == 4
+              ? const ChatsSection()
+              : i == 5
+                  ? const GroupButton()
+                  : MetalButton(items[i].$1, key: ValueKey('$i${accent.value}${shape.value}'),
+                      icon: items[i].$2, phase: i * .19, onTap: () => tap(i))),
+      ])),
+    )));
   }
 }

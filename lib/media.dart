@@ -22,14 +22,20 @@ void startAlerts() {
     Sfx.click();
     messenger.currentState?.showSnackBar(SnackBar(content: Text(text)));
   }
-  db.child('friends/$me').onChildAdded.listen((f) {
-    final other = f.snapshot.key!;
+  void watch(String other) {
     if (!watched.add(other)) return;
     final id = ([me, other]..sort()).join('_');
     db.child('chats/$id').orderByKey().limitToLast(1).onChildAdded.listen((e) {
       final m = e.snapshot.value as Map;
       if (m['from'] != me && m['seen'] != true && openChat != other) show('🔔 وصلتك رسالة جديدة');
     }, onError: (_) => watched.remove(other));
+  }
+  db.child('friends/$me').onChildAdded.listen((f) => watch(f.snapshot.key!));
+  db.child('dm/$me').onChildAdded.listen((f) => watch(f.snapshot.key!), onError: (_) {});
+  final since = DateTime.now();
+  db.child('requests/$me').onChildAdded.listen((e) {
+    if (DateTime.now().difference(since) < const Duration(seconds: 4)) return;
+    show('🔔 وصلك طلب صداقة جديد، افتح الجرس');
   });
   db.child('rejected/$me').onChildAdded.listen((e) {
     popup('تم رفض طلب الصداقة', title: 'تنبيه');
