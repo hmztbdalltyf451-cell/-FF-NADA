@@ -316,8 +316,8 @@ class _Art {
   const _Art(this.asset, this.ar, this.l, this.t, this.w, this.h, this.by);
 }
 // l,t,w,h = مستطيل النص داخل الصورة (نسب)، by = ارتفاع حافة الأزرار
-const _red = _Art('assets/card_red.png', 1.3543, .4186, .4401, .538, .1946, .7295);
-const _blue = _Art('assets/card_blue.png', 1.6706, .4066, .5086, .5365, .3153, .8618);
+const _red = _Art('assets/card_red.png', 1.7768, .50, .385, .37, .20, .665);
+const _blue = _Art('assets/card_blue.png', 1.7758, .50, .375, .41, .22, .69);
 
 class CardBtn {
   final String label;
@@ -342,7 +342,7 @@ class GameCard extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: LayoutBuilder(builder: (_, bc) {
-        final w = min(bc.maxWidth - 8, 560.0);
+        final w = min(bc.maxWidth - 8, 640.0);
         final h = w / art.ar;
         final bw = w * art.w;
         void close() => Navigator.of(context).pop();
@@ -527,4 +527,37 @@ Future<bool> confirmCard(String title, String message, {bool bad = false, String
     CardBtn(no, onTap: (close) { if (!done.isCompleted) done.complete(false); close(); }),
   ]).then((_) { if (!done.isCompleted) done.complete(false); });
   return done.future;
+}
+
+
+/// انتقال بدخان ناعم من المقدمة إلى الواجهة
+Route<T> smokeRoute<T>(Widget page) => PageRouteBuilder<T>(
+  transitionDuration: const Duration(milliseconds: 1500),
+  pageBuilder: (_, __, ___) => page,
+  transitionsBuilder: (_, a, __, child) => Stack(fit: StackFit.expand, children: [
+    FadeTransition(opacity: CurvedAnimation(parent: a, curve: const Interval(.3, 1, curve: Curves.easeOut)),
+        child: ScaleTransition(scale: Tween(begin: 1.04, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOut)), child: child)),
+    IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _Smoke(a), size: Size.infinite))),
+  ]),
+);
+class _Smoke extends CustomPainter {
+  final Animation<double> a;
+  _Smoke(this.a) : super(repaint: a);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final t = a.value;
+    final fade = (1 - ((t - .15) / .85).clamp(0.0, 1.0));
+    if (fade <= 0) return;
+    final r = Random(11);
+    const cols = [Color(0xFFB0B0B0), Color(0xFFE53935), Color(0xFF2EAA5A), Color(0xFFD0D0D0)];
+    for (var i = 0; i < 14; i++) {
+      final x = r.nextDouble() * s.width, y0 = r.nextDouble() * s.height;
+      final rad = s.width * (.28 + r.nextDouble() * .3);
+      final c = Offset(x + sin(t * 3 + i) * 30, y0 - t * s.height * (.25 + r.nextDouble() * .25));
+      final col = cols[i % cols.length].withOpacity(.55 * fade);
+      canvas.drawCircle(c, rad, Paint()..shader = RadialGradient(colors: [col, col.withOpacity(0)]).createShader(Rect.fromCircle(center: c, radius: rad)));
+    }
+  }
+  @override
+  bool shouldRepaint(_Smoke o) => false;
 }

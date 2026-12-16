@@ -70,7 +70,7 @@ void showProfile(BuildContext context, String uid, String Function(int) clock) =
     return Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
       CircleAvatar(radius: 40, backgroundImage: u['photo'] != null
           ? MemoryImage(base64Decode(u['photo'])) as ImageProvider
-          : const AssetImage('assets/icon.png')),
+          : const AssetImage('assets/avatar.png')),
       Text('${u['name'] ?? ''}', style: const TextStyle(fontSize: 22)),
       if (u['id'] != null) Text('ID: ${u['id']}', style: const TextStyle(color: Colors.grey)),
       if ('${u['bio'] ?? ''}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6),
@@ -171,7 +171,7 @@ class _EditProfileState extends State<EditProfile> {
           final p = prefs.getString('photo');
           return Stack(children: [
             CircleAvatar(radius: 58, backgroundImage: p == null
-                ? const AssetImage('assets/icon.png') as ImageProvider : MemoryImage(base64Decode(p))),
+                ? const AssetImage('assets/avatar.png') as ImageProvider : MemoryImage(base64Decode(p))),
             const Positioned(bottom: 0, right: 0, child: CircleAvatar(radius: 17, backgroundColor: Colors.black87,
                 child: Icon(Icons.camera_alt, size: 18, color: Colors.white))),
           ]);

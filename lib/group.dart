@@ -256,7 +256,10 @@ class _GroupChatState extends State<GroupChat> {
         actions: [if (isDev) IconButton(icon: const Icon(Icons.edit), tooltip: 'إعدادات الجروب', onPressed: openInfo)],
       ),
       body: Backdrop(child: Stack(fit: StackFit.expand, children: [
-        if (b != null) Positioned.fill(child: Opacity(opacity: .3, child: Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true))),
+        if (b != null) ...[
+          Positioned.fill(child: Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true)),
+          const Positioned.fill(child: ColoredBox(color: Color(0x99000000))),
+        ],
         Column(children: [
           Expanded(child: messages()),
           if (editing != null) ListTile(dense: true, title: const Text('تعديل الرسالة'),

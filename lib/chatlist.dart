@@ -57,7 +57,7 @@ class ChatsPanel extends StatelessWidget {
               title: const Text('الدردشات', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
               trailing: IconButton(
                 tooltip: 'إضافة صديق',
-                icon: const Icon(Icons.person_add_alt_1),
+                icon: Image.asset('assets/add_friend.png', width: 26, height: 26),
                 onPressed: () { Sfx.click(); Navigator.push(context, MaterialPageRoute(builder: (_) => const Friends())); },
               ),
             ),

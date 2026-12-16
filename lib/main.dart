@@ -43,7 +43,7 @@ Future<void> main() async {
   }).ignore();
   Sfx.init().ignore();
   runApp(MaterialApp(
-    title: 'NADA FF',
+    title: 'TOMMY XIT',
     navigatorKey: navKey,
     scaffoldMessengerKey: messenger,
     debugShowCheckedModeBanner: false,
@@ -147,6 +147,7 @@ class _SplashState extends State<Splash> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (!mounted) return; for (final p in const ['assets/bg.png', 'assets/logo.png', 'assets/avatar.png']) { precacheImage(AssetImage(p), context).ignore(); } });
     v.addListener(() {
       final x = v.value;
       if (x.hasError || (x.isInitialized && x.duration > Duration.zero && x.position >= x.duration)) next();
@@ -158,7 +159,7 @@ class _SplashState extends State<Splash> {
     done = true;
     final known = prefs.getString('name') != null;
     if (known) Music.start();
-    go(context, known ? const Home() : const Register());
+    Navigator.pushReplacement(context, smokeRoute(known ? const Home() : const Register()));
   }
   @override
   void dispose() { v.dispose(); super.dispose(); }
@@ -476,7 +477,7 @@ class _HomeState extends State<Home> {
             child: ValueListenableBuilder(valueListenable: photo, builder: (_, __, ___) {
               final p = prefs.getString('photo');
               return CircleAvatar(radius: 26, backgroundImage: p == null
-                  ? const AssetImage('assets/icon.png') as ImageProvider
+                  ? const AssetImage('assets/avatar.png') as ImageProvider
                   : MemoryImage(base64Decode(p)));
             }),
           ),

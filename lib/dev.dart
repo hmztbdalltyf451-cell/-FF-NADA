@@ -59,7 +59,7 @@ final _df = <String, Future<bool>>{};
 Future<bool> devOf(String uid) => _df[uid] ??= db.child('devs/$uid').get().then((s) => s.exists);
 
 ImageProvider photoImage(String? p) =>
-    p == null ? const AssetImage('assets/icon.png') as ImageProvider : MemoryImage(base64Decode(p));
+    p == null ? const AssetImage('assets/avatar.png') as ImageProvider : MemoryImage(base64Decode(p));
 
 String fmtClock(int ms) {
   final d = DateTime.fromMillisecondsSinceEpoch(ms);

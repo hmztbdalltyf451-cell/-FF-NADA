@@ -44,7 +44,7 @@ Future<void> openDm(BuildContext context, String other) async {
   if (context.mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => Chat(other)));
 }
 
-ImageProvider _photoOf(String? p) => p == null ? const AssetImage('assets/icon.png') as ImageProvider : MemoryImage(base64Decode(p));
+ImageProvider _photoOf(String? p) => p == null ? const AssetImage('assets/avatar.png') as ImageProvider : MemoryImage(base64Decode(p));
 
 class UserAvatar extends StatelessWidget {
   final String uid;
